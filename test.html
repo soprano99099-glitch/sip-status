@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Список SIP — статус</title>
+<style>
+  body{font-family:Arial,Helvetica,sans-serif;background:#f4f6f8;margin:0;padding:20px}
+  .login, .app {max-width:900px;margin:20px auto;background:#fff;padding:18px;border-radius:8px;box-shadow:0 6px 20px rgba(0,0,0,0.06)}
+  table{width:100%;border-collapse:collapse}
+  td,th{padding:10px;border-bottom:1px solid #eee}
+  .num{width:140px;font-weight:700}
+  select{padding:6px}
+  .yellow{background:#fff3b0}
+  .red{background:#ffb0b0}
+  .green{background:#b0f0c8}
+</style>
+</head>
+<body>
+
+<div class="login" id="loginBox">
+  <h3>Вход</h3>
+  <p>Логин и пароль берутся из таблицы (лист CONFIG). Введи их для входа.</p>
+  <input id="loginInput" placeholder="Логин" />
+  <input id="passInput" placeholder="Пароль" type="password" />
+  <button id="btnLogin">Войти</button>
+  <div id="loginMsg" style="margin-top:8px;color:#a33"></div>
+</div>
+
+<div class="app" id="app" style="display:none">
+  <h3>Список номеров</h3>
+  <table id="tbl">
+    <thead><tr><th>Номер</th><th>Статус</th></tr></thead>
+    <tbody></tbody>
+  </table>
+  <p style="font-size:13px;color:#666">Добавь номер в таблицу — он появится на сайте при следующей загрузке.</p>
+  <button id="refreshBtn">Обновить</button>
+</div>
+
+<script>
+const WEBAPP_URL = "https://script.google.com/macros/s/AKfycbwAdBJSQ2qMBAJzCgmaFWQXUIKWAdAheCI4k6AA1qYZvbXvwoJxZ2kXYMmdiYcdyfu_pg/exec"; // <-- вставь сюда URL деплоя
+
+let adminLoginFromSheet = null;
+let adminPassFromSheet = null;
+let currentAdminPassTyped = null;
+
+async function fetchData() {
+  const url = WEBAPP_URL + "?action=getData";
+  const res = await fetch(url);
+  const j = await res.json();
+  if (!j.success) throw new Error("Не удалось получить данные");
+  adminLoginFromSheet = j.admin.login;
+  adminPassFromSheet = j.admin.pass;
+  return j.rows;
+}
+
+function renderRows(rows) {
+  const tbody = document.querySelector("#tbl tbody");
+  tbody.innerHTML = "";
+  rows.forEach(r => {
+    const tr = document.createElement("tr");
+    tr.dataset.sip = r.sip;
+    const tdNum = document.createElement("td");
+    tdNum.className = "num";
+    tdNum.textContent = r.sip;
+    const tdSel = document.createElement("td");
+    const sel = document.createElement("select");
+    sel.innerHTML = '<option value="">— Нет —</option>' +
+                    '<option>Пополнить</option>' +
+                    '<option>Ошибка связи</option>' +
+                    '<option>Работает</option>';
+    sel.value = r.status || "";
+    sel.addEventListener("change", onStatusChange.bind(null, r.sip, sel));
+    tdSel.appendChild(sel);
+    tr.appendChild(tdNum);
+    tr.appendChild(tdSel);
+
+    // цвет по статусу
+    tr.classList.remove("yellow","red","green");
+    if (sel.value === "Пополнить") tr.classList.add("yellow");
+    if (sel.value === "Ошибка связи") tr.classList.add("red");
+    if (sel.value === "Работает") tr.classList.add("green");
+
+    tbody.appendChild(tr);
+  });
+}
+
+async function onStatusChange(sip, sel) {
+  const status = sel.value;
+  // Отправляем в Apps Script
+  const payload = { sip: sip, status: status, adminPass: currentAdminPassTyped };
+  try {
+    const res = await fetch(WEBAPP_URL, {
+      method: "POST",
+      headers: {'Content-Type':'application/json'},
+      body: JSON.stringify(payload)
+    });
+    const j = await res.json();
+    if (!j.success) {
+      alert("Ошибка при сохранении: " + (j.error || "unknown"));
+    } else {
+      // обновим цвет строки
+      const tr = document.querySelector('tr[data-sip="'+sip+'"]');
+      tr.classList.remove("yellow","red","green");
+      if (status === "Пополнить") tr.classList.add("yellow");
+      if (status === "Ошибка связи") tr.classList.add("red");
+      if (status === "Работает") tr.classList.add("green");
+    }
+  } catch (err) {
+    alert("Ошибка сети: " + err.message);
+  }
+}
+
+document.getElementById("btnLogin").addEventListener("click", async ()=>{
+  const login = document.getElementById("loginInput").value;
+  const pass = document.getElementById("passInput").value;
+  try {
+    const rows = await fetchData(); // получаем admin из таблицы
+    if (login === adminLoginFromSheet && pass === adminPassFromSheet) {
+      // успешный вход
+      currentAdminPassTyped = pass;
+      document.getElementById("loginBox").style.display = "none";
+      document.getElementById("app").style.display = "block";
+      renderRows(rows);
+    } else {
+      document.getElementById("loginMsg").textContent = "Неверный логин/пароль.";
+    }
+  } catch (err) {
+    document.getElementById("loginMsg").textContent = "Ошибка: " + err.message;
+  }
+});
+
+document.getElementById("refreshBtn").addEventListener("click", async ()=>{
+  const rows = await fetchData();
+  renderRows(rows);
+});
+</script>
+
+</body>
+</html>
